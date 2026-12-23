@@ -23,7 +23,7 @@ export async function reactivateBuyer({ email, orderId }) {
 
   const { data: buyer, error: buyerErr } = await supabaseAdmin
     .from('approved_buyers')
-    .select('id, active, license_key')
+    .select('id, active, license_key, access_expires_at')
     .eq('email', normalized)
     .maybeSingle();
   if (buyerErr) throw buyerErr;
@@ -44,7 +44,9 @@ export async function reactivateBuyer({ email, orderId }) {
   // silently resurrected alongside it.
   const primary = licenses?.find((l) => l.used) || licenses?.[0] || null;
 
-  if (buyer.active && primary && !primary.revoked) {
+  // A group-pass member (access_expires_at set) who buys or is reactivated by an
+  // admin gets the end date cleared, so the pass can't cut off a paying buyer.
+  if (buyer.active && primary && !primary.revoked && !buyer.access_expires_at) {
     return { found: true, changed: false, licenseKey: primary.key, used: primary.used };
   }
 
@@ -68,7 +70,7 @@ export async function reactivateBuyer({ email, orderId }) {
     if (error) throw error;
   }
 
-  const patch = { active: true };
+  const patch = { active: true, access_expires_at: null };
   // Only re-point the buyer's key when we actually minted a new one.
   if (!primary && licenseKey) patch.license_key = licenseKey;
   if (orderId) patch.order_id = orderId;

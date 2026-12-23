@@ -185,6 +185,7 @@ router.post('/licenses/generate', async (req, res) => {
             license_key: created[0],
             purchase_date: new Date().toISOString(),
             active: true,
+            access_expires_at: null,
           },
           { onConflict: 'email' }
         );
@@ -265,6 +266,7 @@ router.post('/buyers', async (req, res) => {
         order_id: orderId,
         purchase_date: new Date().toISOString(),
         active: true,
+        access_expires_at: null,
       },
       { onConflict: 'email' }
     );
@@ -286,6 +288,7 @@ router.post('/buyers/import', async (req, res) => {
         order_id: r.order_id ? String(r.order_id) : null,
         purchase_date: new Date().toISOString(),
         active: true,
+        access_expires_at: null,
       }))
       .filter((r) => r.email);
     if (!payload.length) return res.status(400).json({ error: 'No valid emails found.' });

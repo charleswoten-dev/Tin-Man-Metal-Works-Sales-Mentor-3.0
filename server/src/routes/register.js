@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { supabaseAdmin, isAdminConfigured } from '../lib/supabaseAdmin.js';
-import { looksLikeLicenseKey } from '../lib/licenseKey.js';
+import { looksLikeLicenseKey, generateUniqueLicenseKey } from '../lib/licenseKey.js';
 
 const router = Router();
 
@@ -199,6 +199,121 @@ router.post('/activate', async (req, res) => {
     console.error('[register] activate error:', err?.message || err);
     await logAttempt({ email, status: 'failed', detail: err?.message || 'activate error' });
     return res.status(500).json({ error: 'Account creation failed. Please try again.' });
+  }
+});
+
+// Group pass — one shared code posted in the CNC Plasma Shop Owners Facebook
+// group (Charlie, Dec 22 2026: TINMAN2WEEKS, 2 weeks). A member signs up with
+// their email, the code and a password in one step: we create the account, a
+// used license bound to that email (so admin views and revoke work as for any
+// buyer) and an approved_buyers row with access_expires_at = now + the code's
+// days. requireActiveBuyer cuts them off after that. One pass per email.
+router.post('/group-pass', async (req, res) => {
+  if (!isAdminConfigured) return res.status(503).json({ error: 'Server not configured.' });
+  const email = normalizeEmail(req.body?.email);
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  const password = req.body?.password;
+
+  if (!email || !code || !password) {
+    return res.status(400).json({ error: 'Email, group code and password are all needed.' });
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Please enter a valid email.' });
+  }
+  if (String(password).length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+
+  try {
+    const { data: pass, error: passErr } = await supabaseAdmin
+      .from('access_codes')
+      .select('code, days, active, redeem_by')
+      .eq('code', code)
+      .maybeSingle();
+    if (passErr) throw passErr;
+    const usable =
+      pass && pass.active && (!pass.redeem_by || new Date(pass.redeem_by).getTime() > Date.now());
+    if (!usable) {
+      await logAttempt({ email, status: 'rejected', detail: `group pass: bad code ${code.slice(0, 40)}` });
+      return res.status(400).json({
+        error: "That group code isn't right. Check the post in the CNC Plasma Shop Owners group and try again.",
+      });
+    }
+
+    const { data: existing, error: existErr } = await supabaseAdmin
+      .from('approved_buyers')
+      .select('id, order_id')
+      .eq('email', email)
+      .maybeSingle();
+    if (existErr) throw existErr;
+    if (existing) {
+      const usedPass = String(existing.order_id || '').startsWith('group-pass:');
+      await logAttempt({ email, status: 'rejected', detail: 'group pass: email already approved' });
+      return res.status(409).json({
+        error: usedPass
+          ? 'This email has already used the 2-week group pass. Sign in if your pass is still running.'
+          : 'This email already has access. Please sign in.',
+      });
+    }
+
+    const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+    });
+    if (createErr) {
+      if (/already|registered|exists/i.test(String(createErr.message || ''))) {
+        await logAttempt({ email, status: 'rejected', detail: 'group pass: account already exists' });
+        return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+      }
+      throw createErr;
+    }
+
+    const now = new Date();
+    const expires = new Date(now.getTime() + pass.days * 24 * 60 * 60 * 1000);
+    const orderId = `group-pass:${pass.code}`;
+    try {
+      const key = await generateUniqueLicenseKey();
+      const { error: licErr } = await supabaseAdmin.from('licenses').insert({
+        key,
+        email,
+        order_id: orderId,
+        used: true,
+        used_at: now.toISOString(),
+      });
+      if (licErr) throw licErr;
+      const { error: buyerErr } = await supabaseAdmin.from('approved_buyers').insert({
+        email,
+        purchase_date: now.toISOString(),
+        order_id: orderId,
+        license_key: key,
+        active: true,
+        access_expires_at: expires.toISOString(),
+      });
+      if (buyerErr) throw buyerErr;
+      if (created?.user?.id) {
+        await supabaseAdmin
+          .from('profiles')
+          .upsert({ id: created.user.id, license_key: key }, { onConflict: 'id' })
+          .then(({ error }) => {
+            if (error) console.error('[register] group pass profile stamp failed:', error.message);
+          });
+      }
+    } catch (provErr) {
+      // Don't leave an account behind that can't get in.
+      if (created?.user?.id) {
+        await supabaseAdmin.auth.admin.deleteUser(created.user.id).catch(() => {});
+      }
+      await supabaseAdmin.from('licenses').delete().eq('email', email).eq('order_id', orderId).then(() => {}, () => {});
+      throw provErr;
+    }
+
+    await logAttempt({ email, status: 'success', detail: `group pass ${pass.code}: ${pass.days} days, ends ${expires.toISOString()}` });
+    return res.status(200).json({ ok: true, expiresAt: expires.toISOString() });
+  } catch (err) {
+    console.error('[register] group-pass error:', err?.message || err);
+    await logAttempt({ email, status: 'failed', detail: err?.message || 'group pass error' });
+    return res.status(500).json({ error: 'Something went wrong. Please try again in a moment.' });
   }
 });
 

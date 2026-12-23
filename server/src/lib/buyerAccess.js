@@ -26,12 +26,16 @@ export async function isActiveBuyer(email) {
 
   const { data: buyer, error: buyerErr } = await supabaseAdmin
     .from('approved_buyers')
-    .select('active')
+    .select('active, access_expires_at')
     .eq('email', normalized)
     .maybeSingle();
   if (buyerErr) throw buyerErr;
   if (!buyer) return { ok: false, reason: 'not an approved buyer' };
   if (!buyer.active) return { ok: false, reason: 'buyer inactive' };
+  // Group pass members have an end date; real buyers have none (NULL).
+  if (buyer.access_expires_at && new Date(buyer.access_expires_at).getTime() <= Date.now()) {
+    return { ok: false, reason: 'group pass ended', passEnded: true };
+  }
 
   const { data: licenses, error: licErr } = await supabaseAdmin
     .from('licenses')
@@ -91,8 +95,9 @@ export async function requireActiveBuyer(req, res, next) {
     if (!verdict.ok) {
       console.warn(`[access] denied for ${email}: ${verdict.reason}`);
       return res.status(403).json({
-        error:
-          'Your Tin Man access isn’t active right now. If you think this is a mistake, contact support and we’ll get you back in.',
+        error: verdict.passEnded
+          ? 'Your 2-week group pass has ended. Thanks for trying the Tin Man Sales Mentor! Email charles@cutfilestudio.com if you have any questions.'
+          : 'Your Tin Man access isn’t active right now. If you think this is a mistake, contact support and we’ll get you back in.',
         code: ACCESS_REVOKED,
       });
     }

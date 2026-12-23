@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import Layout from './components/Layout.jsx';
 import Auth from './views/Auth.jsx';
 import Register from './views/Register.jsx';
+import GroupPass from './views/GroupPass.jsx';
 import Admin from './views/Admin.jsx';
 import TinManIcon from './components/TinManIcon.jsx';
 import Chat from './views/Chat.jsx';
@@ -41,12 +42,14 @@ function Root() {
             <Route path="/niche-library" element={<NicheLibrary />} />
             <Route path="/win-wall" element={<WinWall />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/group" element={<Navigate to="/chat" replace />} />
             <Route path="*" element={<Navigate to="/chat" replace />} />
           </Route>
         ) : (
           <>
             <Route index element={<Register />} />
             <Route path="/register" element={<Register />} />
+            <Route path="/group" element={<GroupPass />} />
             <Route path="/signin" element={<Auth />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </>
