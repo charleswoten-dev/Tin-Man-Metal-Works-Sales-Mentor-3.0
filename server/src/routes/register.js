@@ -270,7 +270,12 @@ router.post('/group-pass', async (req, res) => {
     }
 
     const now = new Date();
-    const expires = new Date(now.getTime() + pass.days * 24 * 60 * 60 * 1000);
+    // A code with a last day (redeem_by) is a flat pass: everyone who signs up ends on that
+    // day, however late they join (Charlie, Dec 23 2026: "a flat 14 days from today then it
+    // ends"). Without one, each person gets the code's days from their own sign-up.
+    const expires = pass.redeem_by
+      ? new Date(pass.redeem_by)
+      : new Date(now.getTime() + pass.days * 24 * 60 * 60 * 1000);
     const orderId = `group-pass:${pass.code}`;
     try {
       const key = await generateUniqueLicenseKey();
